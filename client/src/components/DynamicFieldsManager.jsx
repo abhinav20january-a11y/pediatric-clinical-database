@@ -203,7 +203,7 @@ function emptyValue(field) {
 }
 
 /** Convert database field metadata into the matching native form control. */
-function DynamicInput({ field, value, onChange }) {
+export function DynamicInput({ field, value, onChange }) {
   const options = Array.isArray(field.options) ? field.options : [];
   const rules = field.validation_rules || {};
   const label = (
@@ -237,9 +237,9 @@ function DynamicInput({ field, value, onChange }) {
           onChange={(e) => onChange(e.target.value)}
         >
           <option value="">Choose...</option>
-          {options.map((option) => (
+          {options.map((option, index) => (
             <option key={option} value={option}>
-              {option}
+              {field.optionLabels?.[index] || option}
             </option>
           ))}
         </select>
@@ -250,7 +250,7 @@ function DynamicInput({ field, value, onChange }) {
       <div className="dynamic-field">
         {label}
         <div className="option-grid">
-          {options.map((option) => (
+          {options.map((option, index) => (
             <label className="check" key={option}>
               <input
                 type="checkbox"
@@ -263,7 +263,7 @@ function DynamicInput({ field, value, onChange }) {
                   )
                 }
               />
-              {option}
+              {field.optionLabels?.[index] || option}
             </label>
           ))}
         </div>
@@ -292,6 +292,7 @@ function DynamicInput({ field, value, onChange }) {
               : "text"
         }
         value={value ?? ""}
+        step={field.step}
         min={rules.min}
         max={rules.max}
         maxLength={rules.maxLength}

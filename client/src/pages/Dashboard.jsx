@@ -6,8 +6,10 @@ import {
   ClipboardPlus,
   UsersRound,
   AlertCircle,
+  ArrowRight,
 } from "lucide-react";
 import { api } from "../api.js";
+import { visitHash } from "../navigation.js";
 
 const fmt = (value) =>
   new Intl.DateTimeFormat("en-IN", {
@@ -140,6 +142,7 @@ export default function Dashboard() {
                     <small>
                       {v.doctor_name} · {fmt(v.visit_started_at)}
                     </small>
+                    <a className="chart-row-link" href={visitHash(v.patient_id, v.visit_id)}>Open visit <ArrowRight size={14} /></a>
                   </div>
                 </div>
               ))}

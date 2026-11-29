@@ -8,6 +8,9 @@ import followupsRouter from "./routes/followups.js";
 import clinicalRouter from "./routes/clinical.js";
 import dynamicFieldsRouter from "./routes/dynamic-fields.js";
 
+import formsRouter from "./routes/forms.js";
+import trackingRouter from "./routes/tracking.js";
+
 const app = express();
 
 // API middleware is configured once so every feature route behaves consistently.
@@ -52,6 +55,9 @@ app.use("/api/patients", patientsRouter);
 app.use("/api/followups", followupsRouter);
 app.use("/api/clinical", clinicalRouter);
 app.use("/api/dynamic-fields", dynamicFieldsRouter);
+
+app.use("/api/forms", formsRouter);
+app.use("/api/tracking", trackingRouter);
 
 // Convert validation and application errors into one predictable JSON shape.
 app.use((error, _req, res, _next) => {

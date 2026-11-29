@@ -262,26 +262,40 @@ INSERT INTO follow_ups (visit_id,assigned_doctor_id,assigned_user_id,due_date,re
 -- clinical_custom_fields stores one JSON value per field and clinical record.
 INSERT INTO custom_forms (form_key,form_name,description,version,status,created_by) VALUES
 ('asthma_review','Pediatric Asthma Review','Structured symptom and control assessment',1,'active',1);
+SET @asthma_form_id = LAST_INSERT_ID();
+
+INSERT INTO custom_form_sections (form_id,section_key,section_title,display_order) VALUES
+(@asthma_form_id,'current_symptoms','Current symptoms',1),
+(@asthma_form_id,'clinical_assessment','Clinical assessment',2);
+SET @current_symptoms_section_id = (
+  SELECT section_id FROM custom_form_sections
+  WHERE form_id=@asthma_form_id AND section_key='current_symptoms'
+);
+SET @clinical_assessment_section_id = (
+  SELECT section_id FROM custom_form_sections
+  WHERE form_id=@asthma_form_id AND section_key='clinical_assessment'
+);
+
 INSERT INTO custom_form_fields
-  (form_id,field_key,label,field_type,help_text,options,validation_rules,
-   section_name,section_order,display_order,is_required,default_value)
+  (form_id,section_id,field_key,label,field_type,help_text,options,validation_rules,
+   display_order,is_required,default_value)
 VALUES
-  (1,'night_symptoms','Night-time symptoms','dropdown','Frequency in the previous four weeks',
+  (@asthma_form_id,@current_symptoms_section_id,'night_symptoms','Night-time symptoms','dropdown','Frequency in the previous four weeks',
    JSON_ARRAY(JSON_OBJECT('value','none','label','None'),
               JSON_OBJECT('value','monthly','label','1-3 nights/month'),
               JSON_OBJECT('value','weekly','label','1+ nights/week')),
-   JSON_OBJECT(),'Current symptoms',1,1,TRUE,NULL),
-  (1,'reliever_days','Reliever use (days/week)','number','Enter 0 through 7',
-   NULL,JSON_OBJECT('min',0,'max',7),'Current symptoms',1,2,TRUE,NULL),
-  (1,'activity_limited','Activity limitation','boolean','Does asthma limit normal activity?',
-   NULL,JSON_OBJECT(),'Current symptoms',1,3,FALSE,CAST('false' AS JSON)),
-  (1,'assessment_note','Assessment note','textarea','Brief clinical interpretation',
-   NULL,JSON_OBJECT('maxLength',1000),'Clinical assessment',2,1,FALSE,NULL);
+   JSON_OBJECT(),1,TRUE,NULL),
+  (@asthma_form_id,@current_symptoms_section_id,'reliever_days','Reliever use (days/week)','number','Enter 0 through 7',
+   NULL,JSON_OBJECT('min',0,'max',7),2,TRUE,NULL),
+  (@asthma_form_id,@current_symptoms_section_id,'activity_limited','Activity limitation','boolean','Does asthma limit normal activity?',
+   NULL,JSON_OBJECT(),3,FALSE,CAST('false' AS JSON)),
+  (@asthma_form_id,@clinical_assessment_section_id,'assessment_note','Assessment note','textarea','Brief clinical interpretation',
+   NULL,JSON_OBJECT('maxLength',1000),1,FALSE,NULL);
 
 INSERT INTO custom_form_responses
   (form_id,visit_id,answers,extra_fields,recorded_by,version)
 VALUES
-  (1,3,JSON_OBJECT(
+  (@asthma_form_id,3,JSON_OBJECT(
      'night_symptoms','weekly',
      'reliever_days',4,
      'activity_limited',TRUE,

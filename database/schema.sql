@@ -173,6 +173,7 @@ CREATE TABLE visits (
   CONSTRAINT fk_visit_doctor FOREIGN KEY (doctor_id) REFERENCES doctors(doctor_id),
   CONSTRAINT fk_visit_deleted_by FOREIGN KEY (deleted_by) REFERENCES users(user_id),
   CHECK (visit_ended_at IS NULL OR visit_ended_at >= visit_started_at),
+  UNIQUE KEY uq_visits_visit_patient (visit_id, patient_id),
   -- Speeds patient and doctor visit histories.
   INDEX idx_visit_patient_date (patient_id, visit_started_at DESC),
   INDEX idx_visit_doctor_date (doctor_id, visit_started_at DESC)
@@ -443,6 +444,127 @@ CREATE TABLE follow_ups (
   INDEX idx_followup_priority_due (priority, status, due_date)
 );
 
+-- Stores reusable typed fields for patient-specific monitoring.
+CREATE TABLE tracking_fields (
+  field_id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  field_key VARCHAR(80) NOT NULL UNIQUE,
+  label VARCHAR(150) NOT NULL,
+  field_type ENUM('text','textarea','number','date','boolean','dropdown','checkbox') NOT NULL,
+  unit VARCHAR(40),
+  options JSON,
+  validation_rules JSON,
+  created_by BIGINT UNSIGNED NOT NULL,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  deleted_at DATETIME,
+  FOREIGN KEY (created_by) REFERENCES users(user_id),
+  CHECK (field_type NOT IN ('dropdown','checkbox') OR options IS NOT NULL),
+  CHECK (options IS NULL OR JSON_TYPE(options) = 'ARRAY'),
+  CHECK (validation_rules IS NULL OR JSON_TYPE(validation_rules) = 'OBJECT')
+) ENGINE=InnoDB;
+
+-- Stores reusable groups of monitoring fields.
+CREATE TABLE tracking_templates (
+  template_id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  template_name VARCHAR(150) NOT NULL UNIQUE,
+  description VARCHAR(500),
+  is_active BOOLEAN NOT NULL DEFAULT TRUE,
+  created_by BIGINT UNSIGNED NOT NULL,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  deleted_at DATETIME,
+  FOREIGN KEY (created_by) REFERENCES users(user_id)
+) ENGINE=InnoDB;
+
+CREATE TABLE tracking_template_sections (
+  section_id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  template_id BIGINT UNSIGNED NOT NULL,
+  section_name VARCHAR(120) NOT NULL,
+  description VARCHAR(255),
+  display_order INT UNSIGNED NOT NULL DEFAULT 1,
+  CONSTRAINT uq_tts_template_sec UNIQUE (template_id, section_name),
+  CONSTRAINT uq_tts_section_template UNIQUE (section_id, template_id),
+  CONSTRAINT fk_tts_template FOREIGN KEY (template_id)
+    REFERENCES tracking_templates(template_id) ON DELETE RESTRICT
+) ENGINE=InnoDB;
+
+CREATE TABLE tracking_template_fields (
+  template_id BIGINT UNSIGNED NOT NULL,
+  field_id BIGINT UNSIGNED NOT NULL,
+  section_id BIGINT UNSIGNED NOT NULL,
+  display_order INT UNSIGNED NOT NULL DEFAULT 1,
+  is_required BOOLEAN NOT NULL DEFAULT FALSE,
+  default_value JSON,
+  PRIMARY KEY (template_id, field_id),
+  CONSTRAINT fk_ttf_field FOREIGN KEY (field_id)
+    REFERENCES tracking_fields(field_id) ON DELETE RESTRICT,
+  CONSTRAINT fk_ttf_section FOREIGN KEY (section_id, template_id)
+    REFERENCES tracking_template_sections(section_id, template_id) ON DELETE RESTRICT
+) ENGINE=InnoDB;
+
+CREATE TABLE patient_tracking_assignments (
+  assignment_id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  patient_id BIGINT UNSIGNED NOT NULL,
+  field_id BIGINT UNSIGNED,
+  template_id BIGINT UNSIGNED,
+  target_section_id BIGINT UNSIGNED,
+  field_order INT UNSIGNED NOT NULL DEFAULT 1,
+  source_follow_up_id BIGINT UNSIGNED,
+  reason VARCHAR(255),
+  frequency_hint VARCHAR(80),
+  assigned_by BIGINT UNSIGNED NOT NULL,
+  assigned_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  effective_from DATE NOT NULL,
+  effective_to DATE,
+  is_active BOOLEAN NOT NULL DEFAULT TRUE,
+  deactivated_by BIGINT UNSIGNED,
+  deactivated_at DATETIME,
+  CONSTRAINT fk_pta_patient FOREIGN KEY (patient_id)
+    REFERENCES patients(patient_id) ON DELETE CASCADE,
+  CONSTRAINT fk_pta_field FOREIGN KEY (field_id)
+    REFERENCES tracking_fields(field_id) ON DELETE RESTRICT,
+  CONSTRAINT fk_pta_template FOREIGN KEY (template_id)
+    REFERENCES tracking_templates(template_id) ON DELETE RESTRICT,
+  CONSTRAINT fk_pta_target_section FOREIGN KEY (target_section_id)
+    REFERENCES tracking_template_sections(section_id) ON DELETE SET NULL,
+  CONSTRAINT fk_pta_followup FOREIGN KEY (source_follow_up_id)
+    REFERENCES follow_ups(follow_up_id) ON DELETE SET NULL,
+  CONSTRAINT fk_pta_assigned_by FOREIGN KEY (assigned_by)
+    REFERENCES users(user_id) ON DELETE RESTRICT,
+  CONSTRAINT fk_pta_deactivated_by FOREIGN KEY (deactivated_by)
+    REFERENCES users(user_id) ON DELETE SET NULL,
+  CONSTRAINT chk_pta_target_xor CHECK (
+    (field_id IS NOT NULL AND template_id IS NULL) OR
+    (field_id IS NULL AND template_id IS NOT NULL)
+  ),
+  CONSTRAINT chk_pta_dates CHECK (effective_to IS NULL OR effective_to >= effective_from),
+  INDEX idx_pta_patient_active (patient_id, is_active, effective_from)
+) ENGINE=InnoDB;
+
+CREATE TABLE tracking_observations (
+  observation_id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  patient_id BIGINT UNSIGNED NOT NULL,
+  visit_id BIGINT UNSIGNED NOT NULL,
+  field_id BIGINT UNSIGNED NOT NULL,
+  value_numeric DECIMAL(20,6),
+  value_text TEXT,
+  value_boolean BOOLEAN,
+  value_date DATE,
+  value_json JSON,
+  recorded_by BIGINT UNSIGNED NOT NULL,
+  observed_at DATETIME NOT NULL,
+  created_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
+  FOREIGN KEY (visit_id, patient_id) REFERENCES visits(visit_id, patient_id),
+  FOREIGN KEY (field_id) REFERENCES tracking_fields(field_id),
+  FOREIGN KEY (recorded_by) REFERENCES users(user_id),
+  CHECK ((value_numeric IS NOT NULL) + (value_text IS NOT NULL)
+    + (value_boolean IS NOT NULL) + (value_date IS NOT NULL)
+    + (value_json IS NOT NULL) = 1),
+  CHECK (value_boolean IN (0, 1)),
+  CHECK (value_json IS NULL OR JSON_TYPE(value_json) = 'ARRAY'),
+  INDEX idx_observations_patient_history (patient_id, field_id, observed_at DESC, observation_id DESC),
+  INDEX idx_observations_visit (visit_id, field_id, observation_id DESC),
+  INDEX idx_observations_field_numeric (field_id, value_numeric)
+) ENGINE=InnoDB;
+
 -- ============================================================
 -- AUDIT TRAIL AND VERSIONED QUESTIONNAIRE MODEL
 -- ============================================================
@@ -481,28 +603,44 @@ CREATE TABLE custom_forms (
   INDEX idx_custom_forms_status (status, form_key)
 );
 
+-- Stores named sections belonging to a questionnaire template.
+CREATE TABLE custom_form_sections (
+  section_id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  form_id BIGINT UNSIGNED NOT NULL,
+  section_key VARCHAR(60) NOT NULL,
+  section_title VARCHAR(150) NOT NULL,
+  description TEXT,
+  display_order INT UNSIGNED NOT NULL DEFAULT 1,
+  is_collapsible BOOLEAN NOT NULL DEFAULT FALSE,
+  CONSTRAINT uq_cfs_form_key UNIQUE (form_id, section_key),
+  CONSTRAINT uq_cfs_section_form UNIQUE (section_id, form_id),
+  CONSTRAINT fk_cfs_form FOREIGN KEY (form_id)
+    REFERENCES custom_forms(form_id) ON DELETE RESTRICT
+) ENGINE=InnoDB;
+
 -- Stores the fields belonging to a questionnaire template.
 CREATE TABLE custom_form_fields (
   form_field_id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
   form_id BIGINT UNSIGNED NOT NULL,
+  section_id BIGINT UNSIGNED NOT NULL,
   field_key VARCHAR(80) NOT NULL,
   label VARCHAR(150) NOT NULL,
   field_type ENUM('text','textarea','number','date','boolean','dropdown','checkbox') NOT NULL,
   help_text VARCHAR(500),
   options JSON,
   validation_rules JSON,
-  section_name VARCHAR(150),
-  section_order INT UNSIGNED NOT NULL DEFAULT 0,
   display_order INT UNSIGNED NOT NULL DEFAULT 0,
   is_required BOOLEAN NOT NULL DEFAULT FALSE,
   default_value JSON,
   CONSTRAINT uq_custom_form_field UNIQUE (form_id, field_key),
   CONSTRAINT fk_custom_form_field_form FOREIGN KEY (form_id) REFERENCES custom_forms(form_id) ON DELETE CASCADE,
+  CONSTRAINT fk_cff_section FOREIGN KEY (section_id, form_id)
+    REFERENCES custom_form_sections(section_id, form_id) ON DELETE RESTRICT,
   CONSTRAINT chk_field_options_required CHECK (field_type NOT IN ('dropdown','checkbox') OR options IS NOT NULL),
   CONSTRAINT chk_custom_field_options CHECK (options IS NULL OR JSON_TYPE(options) = 'ARRAY'),
   CONSTRAINT chk_custom_field_validation CHECK (validation_rules IS NULL OR JSON_TYPE(validation_rules) = 'OBJECT'),
   -- Loads form fields in display order.
-  INDEX idx_custom_form_fields_order (form_id, section_order, display_order)
+  INDEX idx_custom_form_fields_order (form_id, section_id, display_order)
 );
 
 -- Stores one visit's answers as a JSON object.
@@ -751,45 +889,6 @@ BEGIN
   IF OLD.status <> 'draft' THEN
     SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Only draft form templates may be deleted';
   END IF;
-END$$
-
--- Reusable database routine returning one patient's visits newest first.
-CREATE PROCEDURE sp_patient_timeline(IN p_patient_id BIGINT UNSIGNED)
-BEGIN
-  SELECT * FROM v_patient_visit_summary
-  WHERE patient_id = p_patient_id
-  ORDER BY visit_started_at DESC;
-END$$
-
--- Whenever a new form field is created, an audit log entry is automatically added.
-CREATE TRIGGER trg_custom_form_fields_after_insert
-AFTER INSERT ON custom_form_fields FOR EACH ROW
-BEGIN
-  INSERT INTO audit_logs(actor_user_id, action, entity_type, entity_id, after_data)
-  SELECT created_by, 'CREATE', 'custom_form_field', NEW.form_field_id,
-         JSON_OBJECT('form_id', NEW.form_id, 'field_key', NEW.field_key,
-                     'label', NEW.label, 'field_type', NEW.field_type)
-  FROM custom_forms WHERE form_id = NEW.form_id;
-END$$
-
--- Stores the form’s old and new name, status, and version.
-CREATE TRIGGER trg_custom_forms_after_update
-AFTER UPDATE ON custom_forms FOR EACH ROW
-BEGIN
-  INSERT INTO audit_logs(actor_user_id, action, entity_type, entity_id, before_data, after_data)
-  VALUES (NEW.created_by, 'UPDATE', 'custom_form', NEW.form_id,
-          JSON_OBJECT('name', OLD.form_name, 'status', OLD.status, 'version', OLD.version),
-          JSON_OBJECT('name', NEW.form_name, 'status', NEW.status, 'version', NEW.version));
-END$$
-
--- Record the questionnaire response version and answers before/after an update.
-CREATE TRIGGER trg_custom_form_response_after_update
-AFTER UPDATE ON custom_form_responses FOR EACH ROW
-BEGIN
-  INSERT INTO audit_logs(actor_user_id, action, entity_type, entity_id, before_data, after_data)
-  VALUES (NEW.recorded_by, 'UPDATE', 'custom_form_response', NEW.response_id,
-          JSON_OBJECT('version', OLD.version, 'answers', OLD.answers),
-          JSON_OBJECT('version', NEW.version, 'answers', NEW.answers));
 END$$
 
 -- Reject a new value when its populated owner does not match the field context.

@@ -106,7 +106,7 @@ router.get("/:id", async (req, res, next) => {
         [id],
       ),
       pool.execute(
-        "SELECT * FROM v_patient_visit_summary WHERE patient_id=? ORDER BY visit_started_at DESC",
+        "SELECT s.*, v.visit_ended_at FROM v_patient_visit_summary s JOIN visits v USING(visit_id) WHERE s.patient_id=? ORDER BY s.visit_started_at DESC, s.visit_id DESC",
         [id],
       ),
       pool.execute(

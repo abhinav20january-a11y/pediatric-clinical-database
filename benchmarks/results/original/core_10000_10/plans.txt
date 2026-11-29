@@ -1,0 +1,55 @@
+
+W1 a
+-> Rows fetched before execution  (cost=0..0 rows=1) (actual time=300e-6..400e-6 rows=1 loops=1)
+
+
+W2 a
+-> Index lookup on bench_a using ix_trend (patient_id=42) (reverse)  (cost=4.86 rows=10) (actual time=0.0247..0.0827 rows=10 loops=1)
+
+
+W3 a
+-> Filter: (cast(json_unquote(json_extract(bench_a.answers,'$.seizure_count')) as signed) > 18)  (cost=10330 rows=98968) (actual time=0.428..346 rows=5011 loops=1)
+    -> Table scan on bench_a  (cost=10330 rows=98968) (actual time=0.362..233 rows=100000 loops=1)
+
+
+W1 ap
+-> Rows fetched before execution  (cost=0..0 rows=1) (actual time=400e-6..500e-6 rows=1 loops=1)
+
+
+W2 ap
+-> Index lookup on bench_ap using ix_trend (patient_id=42) (reverse)  (cost=3.78 rows=10) (actual time=0.0261..0.11 rows=10 loops=1)
+
+
+W3 ap
+-> Index range scan on bench_ap using ix_range over (18 < seizure_count), with index condition: (bench_ap.seizure_count > 18)  (cost=2397 rows=5011) (actual time=1.45..97.6 rows=5011 loops=1)
+
+
+W2 b
+-> Sort: observed_at DESC  (cost=11.2..11.2 rows=10) (actual time=0.43..0.431 rows=10 loops=1)
+    -> Table scan on <union temporary>  (cost=4.47..6.83 rows=10) (actual time=0.4..0.402 rows=10 loops=1)
+        -> Union all materialize  (cost=4.2..4.2 rows=10) (actual time=0.398..0.398 rows=10 loops=1)
+            -> Rows fetched before execution  (cost=0..0 rows=1) (actual time=200e-6..300e-6 rows=1 loops=1)
+            -> Index lookup on bench_bh using ix_trend (patient_id=42, field_id=1)  (cost=3.2 rows=9) (actual time=0.296..0.356 rows=9 loops=1)
+
+
+W3 b
+-> Append  (cost=21311 rows=200836) (actual time=0.516..1071 rows=5011 loops=1)
+    -> Stream results  (cost=1170 rows=10000) (actual time=0.514..58.9 rows=537 loops=1)
+        -> Filter: (cast(json_unquote(bench_b.val) as signed) > 18)  (cost=1170 rows=10000) (actual time=0.51..58.5 rows=537 loops=1)
+            -> Index lookup on bench_b using ix_field (field_id=1)  (cost=1170 rows=10000) (actual time=0.0943..51.8 rows=10000 loops=1)
+    -> Stream results  (cost=20140 rows=190836) (actual time=1.55..1011 rows=4474 loops=1)
+        -> Filter: (cast(json_unquote(bench_bh.val) as signed) > 18)  (cost=20140 rows=190836) (actual time=1.55..1007 rows=4474 loops=1)
+            -> Index lookup on bench_bh using ix_field (field_id=1)  (cost=20140 rows=190836) (actual time=1.11..943 rows=90000 loops=1)
+
+
+W1 c
+-> Index lookup on bench_c using PRIMARY (visit_id=461)  (cost=0.757 rows=5) (actual time=0.0266..0.0455 rows=5 loops=1)
+
+
+W2 c
+-> Index lookup on bench_c using ix_trend (patient_id=42, field_id=1) (reverse)  (cost=3.55 rows=10) (actual time=0.0835..0.149 rows=10 loops=1)
+
+
+W3 c
+-> Index range scan on bench_c using ix_range over (field_id = 1 AND 18.0000 < value_numeric), with index condition: ((bench_c.field_id = 1) and (bench_c.value_numeric > 18.0000))  (cost=2279 rows=5011) (actual time=3.38..35.7 rows=5011 loops=1)
+
