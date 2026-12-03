@@ -1,0 +1,11 @@
+json_scan
+-> Filter: (cast(json_unquote(json_extract(dyn_json.answers,'$.f501')) as signed) > 90)  (cost=2000 rows=20000) (actual time=0.275..46.9 rows=1800 loops=1)
+    -> Table scan on dyn_json  (cost=2000 rows=20000) (actual time=0.0324..33.5 rows=20000 loops=1)
+
+eav
+-> Index range scan on dyn_eav using ix_range over (field_id = 501 AND 90 < val), with index condition: ((dyn_eav.field_id = 501) and (dyn_eav.val > 90))  (cost=810 rows=1800) (actual time=1.01..5.81 rows=1800 loops=1)
+
+json_indexed
+-> Filter: (dyn_json.new_metric > 90)  (cost=810 rows=1800) (actual time=0.068..8.74 rows=1800 loops=1)
+    -> Index range scan on dyn_json using ix_new_metric over (90 < new_metric)  (cost=810 rows=1800) (actual time=0.0657..8.4 rows=1800 loops=1)
+

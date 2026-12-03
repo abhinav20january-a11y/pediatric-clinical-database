@@ -1,0 +1,6 @@
+table,data_bytes,index_bytes
+bench_a,21512192,2637824
+bench_ap,21544960,5275648
+bench_b,2637824,1589248
+bench_bh,26787840,30490624
+bench_c,29949952,36782080

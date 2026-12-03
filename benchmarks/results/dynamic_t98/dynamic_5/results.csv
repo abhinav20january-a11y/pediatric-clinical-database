@@ -1,0 +1,4 @@
+pattern,median_ms,mean_ms,rows
+json_scan,49.69135,51.13501,200
+eav,5.56975,5.855676666666667,200
+json_indexed,6.225,6.62775,200

@@ -257,42 +257,7 @@ INSERT INTO follow_ups (visit_id,assigned_doctor_id,assigned_user_id,due_date,re
 (1,1,2,'2026-09-27','Review if fever persists','pending',NULL),
 (3,2,3,'2026-10-04','Assess inhaler response','scheduled',5);
 
--- STEP 4: Add examples for both supported dynamic-data designs.
--- custom_forms stores a whole questionnaire response as a JSON object.
--- clinical_custom_fields stores one JSON value per field and clinical record.
-INSERT INTO custom_forms (form_key,form_name,description,version,status,created_by) VALUES
-('asthma_review','Pediatric Asthma Review','Structured symptom and control assessment',1,'active',1);
-INSERT INTO custom_form_fields
-  (form_id,field_key,label,field_type,help_text,options,validation_rules,
-   section_name,section_order,display_order,is_required,default_value)
-VALUES
-  (1,'night_symptoms','Night-time symptoms','dropdown','Frequency in the previous four weeks',
-   JSON_ARRAY(JSON_OBJECT('value','none','label','None'),
-              JSON_OBJECT('value','monthly','label','1-3 nights/month'),
-              JSON_OBJECT('value','weekly','label','1+ nights/week')),
-   JSON_OBJECT(),'Current symptoms',1,1,TRUE,NULL),
-  (1,'reliever_days','Reliever use (days/week)','number','Enter 0 through 7',
-   NULL,JSON_OBJECT('min',0,'max',7),'Current symptoms',1,2,TRUE,NULL),
-  (1,'activity_limited','Activity limitation','boolean','Does asthma limit normal activity?',
-   NULL,JSON_OBJECT(),'Current symptoms',1,3,FALSE,CAST('false' AS JSON)),
-  (1,'assessment_note','Assessment note','textarea','Brief clinical interpretation',
-   NULL,JSON_OBJECT('maxLength',1000),'Clinical assessment',2,1,FALSE,NULL);
-
-INSERT INTO custom_form_responses
-  (form_id,visit_id,answers,extra_fields,recorded_by,version)
-VALUES
-  (1,3,JSON_OBJECT(
-     'night_symptoms','weekly',
-     'reliever_days',4,
-     'activity_limited',TRUE,
-     'assessment_note','Symptoms suggest incomplete control; review response after two weeks.'
-   ),NULL,3,1);
-
-INSERT INTO custom_form_response_history
-  (response_id,version,answers,extra_fields,changed_by)
-SELECT response_id,version,answers,extra_fields,recorded_by
-FROM custom_form_responses;
-
+-- STEP 4: Add dynamic clinical fields.
 INSERT INTO clinical_custom_fields
   (context_type,field_key,label,field_type,help_text,options,validation_rules,section_name,display_order,is_required,created_by)
 VALUES

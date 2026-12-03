@@ -3,7 +3,7 @@
  * Clinical pages remain separate modules so each workflow can evolve without
  * coupling it to sidebar or header presentation code.
  */
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   Activity,
   CalendarCheck2,
@@ -15,6 +15,7 @@ import {
 import Dashboard from "./pages/Dashboard.jsx";
 import Patients from "./pages/Patients.jsx";
 import FollowUps from "./pages/FollowUps.jsx";
+import { DraftGuard } from "./navigation.js";
 
 const pages = {
   dashboard: { label: "Overview", icon: LayoutDashboard },
@@ -22,28 +23,48 @@ const pages = {
   followups: { label: "Follow-ups", icon: CalendarCheck2 },
 };
 
-// Resolve the URL hash to a supported page and recover safely from bad links.
-const currentPage = () => {
-  const requested = location.hash.slice(1) || "dashboard";
-  if (pages[requested]) return requested;
-  history.replaceState(
-    null,
-    "",
-    `${location.pathname}${location.search}#dashboard`,
-  );
-  return "dashboard";
-};
+const currentRoute = () => location.hash || "#dashboard";
 
-/** Renders the persistent application layout and the page selected by the hash. */
+/** Renders the persistent application layout and preserves deep links to visits. */
 export default function App() {
-  const [page, setPage] = useState(currentPage);
+  const [route, setRoute] = useState(currentRoute);
   const [open, setOpen] = useState(false);
+  const acceptedRoute = useRef(route);
+  const dirty = useRef(false);
+  const [requested, ...segments] = route.slice(1).split("/");
+  const page = Object.hasOwn(pages, requested) ? requested : "dashboard";
 
   useEffect(() => {
-    const onHash = () => setPage(currentPage());
+    const onHash = () => {
+      const next = currentRoute();
+      if (next === acceptedRoute.current) return;
+      if (dirty.current && !window.confirm("Leave this form and discard your unsaved changes?")) {
+        history.replaceState(null, "", acceptedRoute.current);
+        return;
+      }
+      dirty.current = false;
+      acceptedRoute.current = next;
+      setRoute(next);
+      setOpen(false);
+    };
+    const onUnload = (event) => {
+      if (!dirty.current) return;
+      event.preventDefault();
+      event.returnValue = "";
+    };
     addEventListener("hashchange", onHash);
-    return () => removeEventListener("hashchange", onHash);
+    addEventListener("beforeunload", onUnload);
+    return () => {
+      removeEventListener("hashchange", onHash);
+      removeEventListener("beforeunload", onUnload);
+    };
   }, []);
+
+  useEffect(() => {
+    window.scrollTo({ top: 0, behavior: "instant" });
+  }, [route]);
+
+  const setDirty = useRef((value) => { dirty.current = value; }).current;
 
   return (
     <div className="app-root">
@@ -83,13 +104,14 @@ export default function App() {
             </div>
 
             <p className="sidebar-section-label">Workspace</p>
-            <nav>
+            <nav aria-label="Main navigation">
               {Object.entries(pages).map(([key, item]) => {
                 const Icon = item.icon;
                 return (
                   <a
                     key={key}
                     className={page === key ? "active" : ""}
+                    aria-current={page === key ? "page" : undefined}
                     href={`#${key}`}
                     onClick={() => setOpen(false)}
                   >
@@ -133,13 +155,15 @@ export default function App() {
           </header>
 
           <div className="content">
-            {page === "patients" ? (
-              <Patients />
-            ) : page === "followups" ? (
-              <FollowUps />
-            ) : (
-              <Dashboard />
-            )}
+            <DraftGuard.Provider value={setDirty}>
+              {page === "patients" ? (
+                <Patients segments={segments} />
+              ) : page === "followups" ? (
+                <FollowUps />
+              ) : (
+                <Dashboard />
+              )}
+            </DraftGuard.Provider>
           </div>
         </main>
       </div>

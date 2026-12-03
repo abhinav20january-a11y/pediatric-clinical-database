@@ -18,6 +18,7 @@ import {
   Check,
 } from "lucide-react";
 import { api } from "../api.js";
+import { chartHash, visitHash } from "../navigation.js";
 import DynamicFieldsManager, {
   saveDynamicFieldValues,
 } from "../components/DynamicFieldsManager.jsx";
@@ -661,6 +662,10 @@ function FollowUpDrawer({ data, users, onClose, onChanged }) {
         </span>
         <h2>{f.patient_name}</h2>
         <p style={{ color: "var(--muted)", marginTop: 4 }}>{f.reason}</p>
+        {f.patient_id && f.visit_id && <div className="linked-visit-actions">
+          <a className="button" href={chartHash(f.patient_id)}>Open patient chart</a>
+          <a className="secondary-button" href={visitHash(f.patient_id, f.visit_id)}>Chart visit #{f.visit_id}</a>
+        </div>}
         {error && <div className="notice error">{error}</div>}
         {savedNotice && (
           <div
@@ -671,7 +676,7 @@ function FollowUpDrawer({ data, users, onClose, onChanged }) {
               border: "1px solid #a7f3d0",
             }}
           >
-            <Check size={16} /> Follow-up and dynamic project fields saved!
+            <Check size={16} /> Follow-up saved.
           </div>
         )}
 
@@ -688,7 +693,7 @@ function FollowUpDrawer({ data, users, onClose, onChanged }) {
           recordId={f.follow_up_id}
           values={customValues}
           onValuesChange={setCustomValues}
-          title="Clinical tracking"
+          title="Follow-up details"
           description="Additional details for this follow-up."
         />
 
@@ -974,7 +979,7 @@ function CreateFollowUp({ meta, onClose, onSaved }) {
           context="follow_up"
           values={customValues}
           onValuesChange={setCustomValues}
-          title="Clinical tracking"
+          title="Follow-up details"
           description="Additional details for this follow-up."
         />
 

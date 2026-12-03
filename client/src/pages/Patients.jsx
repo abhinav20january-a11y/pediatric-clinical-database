@@ -5,6 +5,9 @@
 import { useEffect, useState } from "react";
 import {
   AlertTriangle,
+  ArrowLeft,
+  ArrowRight,
+  Plus,
   ClipboardList,
   Edit3,
   Search,
@@ -12,7 +15,9 @@ import {
   UserPlus,
   X,
 } from "lucide-react";
-import { api } from "../api.js";
+import { api, useResource } from "../api.js";
+import { chartHash, visitHash } from "../navigation.js";
+import EncounterWorkspace from "../components/EncounterWorkspace.jsx";
 import DynamicFieldsManager, {
   saveDynamicFieldValues,
 } from "../components/DynamicFieldsManager.jsx";
@@ -95,27 +100,18 @@ function calcAge(dob) {
 /* ══════════════════════════════════════════════════════════
    Main Patients Page
 ═══════════════════════════════════════════════════════════ */
-/** Searchable patient registry and entry point for registration/profile actions. */
-export default function Patients() {
-  const [patients, setPatients] = useState([]);
+/** Searchable patient registry and routed patient charts. */
+export default function Patients({ segments = [] }) {
+  const [patientId, ...chartSections] = segments;
   const [q, setQ] = useState("");
-  const [selected, setSelected] = useState(null);
-  const [mode, setMode] = useState("");
-  const [error, setError] = useState("");
+  const [registering, setRegistering] = useState(false);
+  const listing = useResource(patientId ? null : "/patients?q=" + encodeURIComponent(q));
+  const patients = listing.data ?? [];
 
-  const load = (term = "") =>
-    api(`/patients?q=${encodeURIComponent(term)}`)
-      .then(setPatients)
-      .catch((e) => setError(e.message));
-
-  useEffect(() => {
-    load();
-  }, []);
-
-  const detail = (id) =>
-    api(`/patients/${id}`)
-      .then(setSelected)
-      .catch((e) => setError(e.message));
+  if (patientId && /^[1-9][0-9]*$/.test(patientId)) {
+    return <PatientChartRoute key={patientId} patientId={patientId} segments={chartSections} />;
+  }
+  if (patientId) return <a className="chart-back" href="#patients"><ArrowLeft size={16} /> All patients</a>;
 
   return (
     <>
@@ -125,7 +121,7 @@ export default function Patients() {
           <h2>Patient Records</h2>
           <p>Search by name, MRN, or phone number.</p>
         </div>
-        <button className="button" onClick={() => setMode("new")}>
+        <button className="button" onClick={() => setRegistering(true)}>
           <UserPlus size={17} /> Register Patient
         </button>
       </section>
@@ -141,19 +137,12 @@ export default function Patients() {
             <Search size={18} color="var(--muted)" />
             <input
               value={q}
-              onChange={(e) => {
-                setQ(e.target.value);
-                load(e.target.value);
-              }}
+              aria-label="Search patients"
+              onChange={(e) => setQ(e.target.value)}
               placeholder="Search patients by name, MRN, or phone..."
             />
           </div>
-          {error && (
-            <div className="notice error">
-              <X size={16} />
-              {error}
-            </div>
-          )}
+          {listing.error && <div className="notice error" role="alert">{listing.error}</div>}
         </div>
         <div className="table-wrap">
           <table>
@@ -170,30 +159,16 @@ export default function Patients() {
             </thead>
             <tbody>
               {patients.map((p) => (
-                <tr
-                  key={p.patient_id}
-                  onClick={() => detail(p.patient_id)}
-                  tabIndex={0}
-                  aria-label={`Open record for ${p.first_name} ${p.last_name}`}
-                  onKeyDown={(event) => {
-                    if (event.key === "Enter" || event.key === " ") {
-                      event.preventDefault();
-                      detail(p.patient_id);
-                    }
-                  }}
-                >
+                <tr key={p.patient_id}>
                   <td>
                     <code>{p.medical_record_number}</code>
                   </td>
                   <td>
-                    <strong>
-                      {p.first_name} {p.last_name}
-                    </strong>
-                    <small>
-                      {p.preferred_name
-                        ? `Preferred: ${p.preferred_name}`
-                        : "Registered patient"}
-                    </small>
+                    <a className="chart-row-link" href={chartHash(p.patient_id)}
+                      aria-label={"Open chart for " + p.first_name + " " + p.last_name}>
+                      {p.first_name} {p.last_name} <ArrowRight size={14} />
+                    </a>
+                    {p.preferred_name && <small>Preferred: {p.preferred_name}</small>}
                   </td>
                   <td>
                     {new Date(p.date_of_birth).toLocaleDateString("en-IN")}
@@ -214,40 +189,46 @@ export default function Patients() {
               ))}
             </tbody>
           </table>
-          {!patients.length && <p className="empty">No patients found.</p>}
+          {!listing.data && !listing.error && <p className="empty" role="status">Loading patients…</p>}
+          {listing.data?.length === 0 && <p className="empty">No patients found.</p>}
         </div>
       </section>
 
-      {selected && (
-        <PatientDrawer
-          data={selected}
-          onClose={() => setSelected(null)}
-          onEdit={() => setMode("edit")}
-          onRefresh={() => detail(selected.patient.patient_id)}
-        />
-      )}
-      {mode && (
-        <PatientForm
-          mode={mode}
-          initial={mode === "edit" ? fromPatient(selected.patient) : blank}
-          onClose={() => setMode("")}
-          onSaved={async (result) => {
-            setMode("");
-            await load(q);
-            await detail(result.patientId);
-          }}
-        />
-      )}
+      {registering && <PatientForm mode="new" initial={blank}
+        onClose={() => setRegistering(false)}
+        onSaved={({ patientId }) => {
+          setRegistering(false);
+          location.hash = chartHash(patientId);
+        }} />}
     </>
   );
 }
 
-/* ══════════════════════════════════════════════════════════
-   Patient Detail Drawer
-═══════════════════════════════════════════════════════════ */
-/** Longitudinal patient record with actions for each supported clinical area. */
-function PatientDrawer({ data, onClose, onEdit, onRefresh }) {
-  const [tab, setTab] = useState("overview");
+function PatientChartRoute({ patientId, segments }) {
+  const endpoint = "/patients/" + patientId;
+  const resource = useResource(endpoint);
+  const [updated, setUpdated] = useState(null);
+  const [editing, setEditing] = useState(false);
+  const data = updated || resource.data;
+  const refresh = async () => setUpdated(await api(endpoint));
+
+  if (resource.error && !data) return (
+    <div className="workspace-page">
+      <a className="chart-back" href="#patients"><ArrowLeft size={16} /> All patients</a>
+      <p className="notice error" role="alert">{resource.error}</p>
+    </div>
+  );
+  if (!data) return <p role="status">Loading patient chart…</p>;
+  return (
+    <>
+      <PatientChart data={data} segments={segments} onEdit={() => setEditing(true)} onRefresh={refresh} />
+      {editing && <PatientForm mode="edit" initial={fromPatient(data.patient)} onClose={() => setEditing(false)}
+        onSaved={async () => { await refresh(); setEditing(false); }} />}
+    </>
+  );
+}
+
+function PatientChart({ data, segments, onEdit, onRefresh }) {
   const [action, setAction] = useState(null);
   const [meta, setMeta] = useState(null);
 
@@ -260,260 +241,119 @@ function PatientDrawer({ data, onClose, onEdit, onRefresh }) {
   const labs = data.labs || [];
   const activeAllergies = allergies.filter((a) => a.status === "active");
 
-  const lastVisit = visits[0];
-  const firstVisit = visits[visits.length - 1];
+  const [actionError, setActionError] = useState("");
+  const [encounterRevision, setEncounterRevision] = useState(0);
+  const tabs = [
+    ["summary", "Summary"], ["visits", "Visits"],
+    ["medications", "Medications"], ["labs", "Labs"], ["followups", "Follow-ups"],
+    ["care", "Allergies & vaccines"], ["demographics", "Demographics"],
+  ];
+  const [section, targetId] = segments;
+  const tab = tabs.some(([key]) => key === section) ? section : "summary";
+  const linkedVisit = visits.find((visit) => String(visit.visit_id) === targetId);
+  const latest = visits[0];
+  const openVisit = visits.find((visit) => visit.visit_ended_at === null);
+  const headlineVisit = (tab === "visits" && linkedVisit) || openVisit || latest;
+  const patientId = p.patient_id;
 
   const open = async (next) => {
-    setMeta(await api("/clinical/meta"));
-    setAction(next);
+    setActionError("");
+    try {
+      setMeta(await api("/clinical/meta"));
+      setAction(next);
+    } catch (error) {
+      setActionError(error.message);
+    }
   };
-  const changed = async () => {
+  const changed = async (visitId) => {
+    const wasNewVisit = action.type === "encounter" && !action.id;
     setAction(null);
-    await onRefresh();
+    try {
+      await onRefresh();
+      if (visitId) {
+        setEncounterRevision((value) => value + 1);
+        if (wasNewVisit) location.hash = visitHash(patientId, visitId);
+      }
+    } catch (error) {
+      setActionError("The record was saved. Reload the chart to see it. " + error.message);
+    }
   };
-
-  const tabs = [
-    ["overview", "Overview"],
-    ["diagnosis", "Diagnosis & History"],
-    ["examination", "Examination"],
-    ["investigations", "Investigations"],
-    ["followups", "Follow-ups"],
-    ["demographics", "Demographics"],
-    ["care", "Safety & Care"],
-  ];
+  const openFollowUps = followUps.filter((item) => !["completed", "cancelled"].includes(item.status)).length;
 
   return (
-    <div className="overlay">
-      <div className="drawer wide-drawer">
-        <button className="close" onClick={onClose}>
-          <X />
-        </button>
-
-        {/* ── Header ── */}
-        <div className="record-heading">
+    <div className="patient-chart workspace-page">
+      <a className="chart-back" href="#patients"><ArrowLeft size={16} /> All patients</a>
+      <div className="chart-context">
+        <div className="chart-identity">
           <div>
-            <span className="eyebrow">
-              {p.medical_record_number} · Pediatric Department
-            </span>
-            <h2>
-              {p.first_name} {p.middle_name || ""} {p.last_name}
-            </h2>
-            <p>
-              {p.preferred_name ? `Preferred: ${p.preferred_name} · ` : ""}
-              {new Date(p.date_of_birth).toLocaleDateString("en-IN")} ·{" "}
-              <span className="capitalize">{p.sex_at_birth}</span> ·{" "}
-              {calcAge(p.date_of_birth)}
-            </p>
+            <p className="chart-mrn">MRN {p.medical_record_number}</p>
+            <h2>{[p.first_name, p.middle_name, p.last_name].filter(Boolean).join(" ")}</h2>
+            <p>{calcAge(p.date_of_birth)} · <span className="capitalize">{p.sex_at_birth}</span> · Born {formatChartDate(p.date_of_birth)}
+              {p.preferred_name ? " · Preferred name " + p.preferred_name : ""}</p>
           </div>
-          <button className="secondary-button" onClick={onEdit}>
-            <Edit3 size={15} /> Edit Demographics
-          </button>
+          {!(tab === "visits" && targetId) && <button className="button" type="button"
+            onClick={() => open({ type: "encounter" })}><Plus size={16} /> New visit</button>}
         </div>
-
-        {/* ── Patient summary ── */}
-        <div className="patient-cards">
-          <div className="pcard dark">
-            <span className="pcard-label">Date of birth</span>
-            <span className="pcard-value">
-              {new Date(p.date_of_birth).toLocaleDateString("en-IN", {
-                day: "2-digit",
-                month: "short",
-                year: "numeric",
-              })}
-            </span>
-            <span className="pcard-sub">
-              {p.sex_at_birth} · {calcAge(p.date_of_birth)}
-            </span>
-          </div>
-          <div className="pcard teal">
-            <span className="pcard-label">Blood group</span>
-            <span className="pcard-value">{p.blood_group || "—"}</span>
-            <span className="pcard-sub">
-              {activeAllergies.length} active allerg
-              {activeAllergies.length !== 1 ? "ies" : "y"}
-            </span>
-          </div>
-          <div className="pcard tan">
-            <span className="pcard-label">Guardian</span>
-            <span className="pcard-value" style={{ fontSize: "1rem" }}>
-              {data.guardians[0]?.full_name || "—"}
-            </span>
-            <span className="pcard-sub">
-              {data.guardians[0]?.relationship || "Contact"}
-            </span>
-          </div>
-          <div className="pcard blue-card">
-            <span className="pcard-label">Last visit</span>
-            <span className="pcard-value" style={{ fontSize: "1rem" }}>
-              {lastVisit
-                ? new Date(lastVisit.visit_started_at).toLocaleDateString(
-                    "en-IN",
-                    { day: "2-digit", month: "short", year: "numeric" },
-                  )
-                : "—"}
-            </span>
-            <span className="pcard-sub">
-              {visits.length} total visit{visits.length !== 1 ? "s" : ""}
-            </span>
-          </div>
-        </div>
-
-        {/* ── Tabs ── */}
-        <div className="tabs">
-          {tabs.map(([k, l]) => (
-            <button
-              key={k}
-              className={tab === k ? "active" : ""}
-              onClick={() => setTab(k)}
-            >
-              {l}
-            </button>
+        <a className={"chart-allergies" + (activeAllergies.length ? " has-alert" : "")} href={chartHash(patientId, "care")}>
+          <AlertTriangle size={16} aria-hidden="true" />
+          {activeAllergies.length ? "Allergies: " + activeAllergies.map((item) => item.allergen).join(", ")
+            : "No active allergies recorded"}
+        </a>
+        <nav className="chart-tabs" aria-label="Patient chart">
+          {tabs.map(([key, label]) => (
+            <a key={key} href={chartHash(patientId, key)} aria-current={tab === key ? "page" : undefined}>{label}</a>
           ))}
-        </div>
+        </nav>
+      </div>
 
-        {/* ── Overview Tab ── */}
-        {tab === "overview" && (
-          <>
-            <div className="detail-grid">
-              <Info label="Phone" value={p.phone} />
-              <Info label="Language" value={p.preferred_language} />
-              <Info label="Blood Group" value={p.blood_group} />
-              <Info label="Guardian" value={data.guardians[0]?.full_name} />
-              <Info label="Active Allergies" value={activeAllergies.length} />
-              <Info
-                label="Open Follow-ups"
-                value={
-                  followUps.filter(
-                    (f) => !["completed", "cancelled"].includes(f.status),
-                  ).length
-                }
-              />
-            </div>
-
-            <Section title="Personal Details" icon={ShieldCheck}>
-              <div
-                style={{
-                  display: "grid",
-                  gridTemplateColumns: "1fr 1fr",
-                  gap: 24,
-                }}
-              >
-                <div>
-                  <p
-                    style={{
-                      fontWeight: 700,
-                      fontSize: 12,
-                      color: "var(--blue)",
-                      textTransform: "uppercase",
-                      letterSpacing: ".08em",
-                      marginBottom: 10,
-                    }}
-                  >
-                    Patient
-                  </p>
-                  <InfoRow
-                    label="Name"
-                    value={`${p.first_name} ${p.last_name}`}
-                  />
-                  <InfoRow label="Age" value={calcAge(p.date_of_birth)} />
-                  <InfoRow label="Gender" value={p.sex_at_birth} />
-                  <InfoRow
-                    label="Address"
-                    value={[p.address_line, p.city, p.state_province]
-                      .filter(Boolean)
-                      .join(", ")}
-                  />
-                  <InfoRow label="Phone" value={p.phone} />
-                  <InfoRow label="WhatsApp" value={p.alternate_phone} />
-                  <InfoRow label="Physician" value={lastVisit?.doctor_name} />
-                  <InfoRow label="MRN" value={p.medical_record_number} />
-                  <InfoRow
-                    label="Registered on"
-                    value={new Date(
-                      p.created_at || Date.now(),
-                    ).toLocaleDateString("en-IN")}
-                  />
-                </div>
-                {data.guardians.slice(0, 2).map((g, idx) => (
-                  <div key={g.guardian_id}>
-                    <p
-                      style={{
-                        fontWeight: 700,
-                        fontSize: 12,
-                        color: "var(--teal)",
-                        textTransform: "uppercase",
-                        letterSpacing: ".08em",
-                        marginBottom: 10,
-                      }}
-                    >
-                      {g.relationship || (idx === 0 ? "Father" : "Mother")}
-                    </p>
-                    <InfoRow label="Name" value={g.full_name} />
-                    <InfoRow label="Age" value="—" />
-                    <InfoRow label="Education" value="—" />
-                    <InfoRow label="Occupation" value="—" />
-                    <InfoRow label="Phone" value={g.phone} />
-                  </div>
-                ))}
+      {actionError && <p className="notice error" role="alert">{actionError}</p>}
+      {tab === "summary" && (
+        <div className="workspace-page">
+          <div className="chart-overview-grid">
+            <section className="panel workspace-panel chart-visit-card">
+              <div className="workspace-heading"><h3>{openVisit ? "Open visit" : "Latest visit"}</h3>
+                {headlineVisit && <span className="chart-status">#{headlineVisit.visit_id}</span>}
               </div>
-            </Section>
-
-            <Section title="Clinical Alerts" icon={AlertTriangle}>
-              {activeAllergies.length ? (
-                activeAllergies.map((a) => (
-                  <div className="clinical-item" key={a.allergy_id}>
-                    <strong>{a.allergen}</strong>
-                    <span className={`pill ${a.severity}`}>{a.severity}</span>
-                    <small>{a.reaction || "Reaction not recorded"}</small>
+              {headlineVisit ? (
+                <>
+                  <div><strong>{headlineVisit.chief_complaint || "Clinical visit"}</strong>
+                    <p>{formatChartDate(headlineVisit.visit_started_at)} · {headlineVisit.doctor_name}</p></div>
+                  <div className="chart-header-actions">
+                    <a className="button" href={visitHash(patientId, headlineVisit.visit_id)}>Chart this visit <ArrowRight size={16} /></a>
                   </div>
-                ))
+                </>
               ) : (
-                <Empty text="No active allergy recorded" />
-              )}
-            </Section>
-
-            <Section title="Recent Encounters" icon={ClipboardList}>
-              {visits.slice(0, 4).map((v) => (
-                <Timeline item={v} key={v.visit_id} />
-              ))}
-              {!visits.length && <Empty text="No encounters recorded" />}
-            </Section>
-          </>
-        )}
-
-        {/* ── Diagnosis & History Tab ── */}
-        {tab === "diagnosis" && (
-          <Section
-            title="Longitudinal Clinical History"
-            icon={ClipboardList}
-            action={
-              <button
-                className="secondary-button"
-                onClick={() => open({ type: "encounter" })}
-              >
-                <UserPlus size={15} /> Add Encounter
-              </button>
-            }
-          >
-            {visits.length ? (
-              visits.map((v) => (
-                <div className="editable-row" key={v.visit_id}>
-                  <Timeline item={v} />
-                  <button
-                    onClick={() => open({ type: "encounter", id: v.visit_id })}
-                  >
-                    <Edit3 size={15} /> Edit
-                  </button>
+                <div className="chart-empty"><strong>No visits recorded</strong>
+                  <button className="secondary-button" type="button" onClick={() => open({ type: "encounter" })}>Create first visit</button>
                 </div>
-              ))
-            ) : (
-              <Empty text="No clinical history recorded" />
-            )}
-          </Section>
-        )}
+              )}
+            </section>
+            <section className="panel workspace-panel">
+              <div className="workspace-heading"><h3>Care at a glance</h3></div>
+              <dl className="chart-facts">
+                <dt>Guardian</dt><dd>{data.guardians[0]?.full_name || "Not recorded"}</dd>
+                <dt>Contact phone</dt><dd>{data.guardians[0]?.phone || p.phone || "Not recorded"}</dd>
+                <dt>Blood group</dt><dd>{p.blood_group === "unknown" ? "Not recorded" : p.blood_group || "Not recorded"}</dd>
+                <dt>Follow-ups</dt><dd><a href={chartHash(patientId, "followups")}>{openFollowUps} open</a></dd>
+              </dl>
+            </section>
+          </div>
+          <VisitList patientId={patientId} visits={visits.slice(0, 4)} title="Recent visits"
+            action={<a className="secondary-button" href={chartHash(patientId, "visits")}>All visits <ArrowRight size={15} /></a>} />
+        </div>
+      )}
+      {tab === "visits" && (linkedVisit ? (
+        <EncounterWorkspace key={linkedVisit.visit_id + "/" + encounterRevision} patientId={patientId} visit={linkedVisit}
+          onEdit={() => open({ type: "encounter", id: linkedVisit.visit_id })} />
+      ) : targetId ? (
+        <div className="panel workspace-panel">
+          <p className="notice error" role="alert">This visit could not be found in this patient’s chart.</p>
+          <a className="chart-back" href={chartHash(patientId, "visits")}><ArrowLeft size={16} /> All visits</a>
+        </div>
+      ) : <VisitList patientId={patientId} visits={visits} title="Visit history" />)}
 
-        {/* ── Examination Tab ── */}
-        {tab === "examination" && (
+      {!["summary", "visits"].includes(tab) && <div>
+        {tab === "medications" && (
           <Section
             title="Prescriptions & Medications"
             icon={ClipboardList}
@@ -569,8 +409,7 @@ function PatientDrawer({ data, onClose, onEdit, onRefresh }) {
           </Section>
         )}
 
-        {/* ── Investigations Tab ── */}
-        {tab === "investigations" && (
+        {tab === "labs" && (
           <Section
             title="Laboratory Orders & Results"
             icon={ClipboardList}
@@ -634,6 +473,7 @@ function PatientDrawer({ data, onClose, onEdit, onRefresh }) {
                     Due {new Date(f.due_date).toLocaleDateString("en-IN")} ·{" "}
                     {f.assigned_to || "Unassigned"} · {f.status}
                   </small>
+                  <a className="chart-row-link" href={visitHash(patientId, f.visit_id)}>Chart linked visit <ArrowRight size={14} /></a>
                 </div>
               ))
             ) : (
@@ -645,7 +485,8 @@ function PatientDrawer({ data, onClose, onEdit, onRefresh }) {
         {/* ── Demographics Tab ── */}
         {tab === "demographics" && (
           <>
-            <Section title="Identity & Communication" icon={ShieldCheck}>
+            <Section title="Identity & Communication" icon={ShieldCheck}
+              action={<button className="secondary-button" type="button" onClick={onEdit}><Edit3 size={15} /> Edit demographics</button>}>
               <dl className="record-list">
                 <dt>Full legal name</dt>
                 <dd>
@@ -777,7 +618,7 @@ function PatientDrawer({ data, onClose, onEdit, onRefresh }) {
             </Section>
           </>
         )}
-      </div>
+      </div>}
 
       {/* ── Clinical action modals ── */}
       {action?.type === "encounter" && (
@@ -1180,7 +1021,7 @@ function PatientForm({ mode, initial, onClose, onSaved }) {
 function EncounterModal({ patient, visitId, meta, onClose, onSaved }) {
   const empty = {
     doctorId: meta.doctors[0]?.doctor_id || "",
-    visitStartedAt: new Date().toISOString().slice(0, 16),
+    visitStartedAt: toLocal(new Date()),
     visitEndedAt: "",
     chiefComplaint: "",
     disposition: "home",
@@ -1281,7 +1122,7 @@ function EncounterModal({ patient, visitId, meta, onClose, onSaved }) {
         visitId || result.visitId,
         customValues,
       );
-      onSaved();
+      onSaved(visitId || result.visitId);
     } catch (e) {
       setError(e.message);
     }
@@ -1289,7 +1130,7 @@ function EncounterModal({ patient, visitId, meta, onClose, onSaved }) {
 
   return (
     <ClinicalModal
-      title={visitId ? "Edit Clinical Encounter" : "New Clinical Encounter"}
+      title={visitId ? "Edit visit details" : "New visit"}
       subtitle={`${patient.first_name} ${patient.last_name}`}
       onClose={onClose}
     >
@@ -1298,7 +1139,7 @@ function EncounterModal({ patient, visitId, meta, onClose, onSaved }) {
       ) : (
         <form onSubmit={submit}>
           {error && <div className="notice error">{error}</div>}
-          <FormSection title="Encounter Details">
+          <FormSection title="Visit details">
             <div className="form-grid three">
               <Field label="Clinician *">
                 <select
@@ -1313,7 +1154,7 @@ function EncounterModal({ patient, visitId, meta, onClose, onSaved }) {
                   ))}
                 </select>
               </Field>
-              <Field label="Started *">
+              <Field label="Started at *">
                 <input
                   type="datetime-local"
                   value={form.visitStartedAt}
@@ -1321,7 +1162,8 @@ function EncounterModal({ patient, visitId, meta, onClose, onSaved }) {
                   required
                 />
               </Field>
-              <Field label="Ended">
+              {visitId && <>
+              <Field label="Ended at">
                 <input
                   type="datetime-local"
                   value={form.visitEndedAt}
@@ -1341,7 +1183,8 @@ function EncounterModal({ patient, visitId, meta, onClose, onSaved }) {
                   ]}
                 />
               </Field>
-              <Field label="Chief complaint *" wide>
+              </>}
+              <Field label="Reason for visit *" wide>
                 <textarea
                   value={form.chiefComplaint}
                   onChange={(e) => set("chiefComplaint", e.target.value)}
@@ -1350,7 +1193,8 @@ function EncounterModal({ patient, visitId, meta, onClose, onSaved }) {
               </Field>
             </div>
           </FormSection>
-          <FormSection title="Clinical Documentation">
+          {visitId && <>
+          <FormSection title="Clinical notes">
             <div className="form-grid">
               <Field label="History">
                 <textarea
@@ -1437,15 +1281,21 @@ function EncounterModal({ patient, visitId, meta, onClose, onSaved }) {
               ))}
             </div>
           </FormSection>
-          <DynamicFieldsManager
-            context="visit"
-            recordId={visitId}
-            values={customValues}
-            onValuesChange={setCustomValues}
-          />
+          <details className="extra-visit-details">
+            <summary>Extra visit details</summary>
+            <DynamicFieldsManager
+              context="visit"
+              recordId={visitId}
+              values={customValues}
+              onValuesChange={setCustomValues}
+              title="Extra fields"
+              description="Additional notes or answers saved with this visit."
+            />
+          </details>
+          </>}
           <ModalActions
             onClose={onClose}
-            label={visitId ? "Save Encounter" : "Create Encounter"}
+            label={visitId ? "Save visit details" : "Create visit"}
           />
         </form>
       )}
@@ -2098,56 +1948,30 @@ function Section({ title, icon: Icon, action, children }) {
   );
 }
 
-/** Display one label/value pair in summary grids. */
-function Info({ label, value }) {
-  return (
-    <div>
-      <small>{label}</small>
-      <strong>{value === 0 ? 0 : value || "—"}</strong>
-    </div>
-  );
+function formatChartDate(value) {
+  return new Date(value).toLocaleDateString("en-IN", { dateStyle: "medium" });
 }
 
-/** Display one compact row inside lists and cards. */
-function InfoRow({ label, value }) {
+function VisitList({ patientId, visits, title, action }) {
   return (
-    <div
-      style={{
-        display: "grid",
-        gridTemplateColumns: "110px 1fr",
-        gap: "4px 12px",
-        padding: "6px 0",
-        borderBottom: "1px solid var(--line)",
-        fontSize: 13,
-      }}
-    >
-      <span style={{ color: "var(--muted)", fontWeight: 500 }}>{label}</span>
-      <span
-        style={{
-          fontWeight: 600,
-          color: value ? "var(--ink)" : "var(--muted)",
-        }}
-      >
-        {value || "—"}
-      </span>
-    </div>
-  );
-}
-
-/** Format one visit summary as a chronological timeline item. */
-function Timeline({ item: v }) {
-  return (
-    <div className="timeline-row">
-      <span></span>
-      <div>
-        <strong>{v.diagnoses || "Clinical review"}</strong>
-        <p>{v.chief_complaint}</p>
-        <small>
-          {new Date(v.visit_started_at).toLocaleString("en-IN")} ·{" "}
-          {v.doctor_name}
-        </small>
-      </div>
-    </div>
+    <section className="panel workspace-panel">
+      <div className="workspace-heading"><h3>{title}</h3>{action}</div>
+      {!visits.length && <div className="chart-empty">No visits recorded.</div>}
+      {visits.length > 0 && <ul className="visit-list">
+        {visits.map((visit) => (
+          <li key={visit.visit_id}>
+            <div className="visit-list-date"><strong>{formatChartDate(visit.visit_started_at)}</strong><small>Visit #{visit.visit_id}</small></div>
+            <div><strong>{visit.chief_complaint || "Clinical review"}</strong>
+              <small>{visit.doctor_name}{visit.diagnoses ? " · " + visit.diagnoses : ""}</small>
+            </div>
+            <div className="chart-header-actions">
+              <a className="secondary-button" href={visitHash(patientId, visit.visit_id)}
+                aria-label={"Chart visit " + visit.visit_id}>Chart visit <ArrowRight size={14} /></a>
+            </div>
+          </li>
+        ))}
+      </ul>}
+    </section>
   );
 }
 

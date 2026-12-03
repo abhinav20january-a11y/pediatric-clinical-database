@@ -173,6 +173,7 @@ CREATE TABLE visits (
   CONSTRAINT fk_visit_doctor FOREIGN KEY (doctor_id) REFERENCES doctors(doctor_id),
   CONSTRAINT fk_visit_deleted_by FOREIGN KEY (deleted_by) REFERENCES users(user_id),
   CHECK (visit_ended_at IS NULL OR visit_ended_at >= visit_started_at),
+  UNIQUE KEY uq_visits_visit_patient (visit_id, patient_id),
   -- Speeds patient and doctor visit histories.
   INDEX idx_visit_patient_date (patient_id, visit_started_at DESC),
   INDEX idx_visit_doctor_date (doctor_id, visit_started_at DESC)
@@ -443,10 +444,7 @@ CREATE TABLE follow_ups (
   INDEX idx_followup_priority_due (priority, status, due_date)
 );
 
--- ============================================================
--- AUDIT TRAIL AND VERSIONED QUESTIONNAIRE MODEL
--- ============================================================
--- Stores who changed a record and its before/after data.
+-- Records changes to clinical data.
 CREATE TABLE audit_logs (
   audit_log_id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
   actor_user_id BIGINT UNSIGNED,
@@ -463,92 +461,7 @@ CREATE TABLE audit_logs (
   INDEX idx_audit_actor_time (actor_user_id, occurred_at DESC)
 );
 
--- Stores reusable questionnaire templates and their versions.
-CREATE TABLE custom_forms (
-  form_id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
-  form_key VARCHAR(80) NOT NULL,
-  form_name VARCHAR(150) NOT NULL,
-  description VARCHAR(500),
-  version INT UNSIGNED NOT NULL DEFAULT 1,
-  status ENUM('draft','active','retired') NOT NULL DEFAULT 'draft',
-  created_by BIGINT UNSIGNED NOT NULL,
-  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
-  CONSTRAINT uq_custom_form_version UNIQUE (form_key, version),
-  CONSTRAINT chk_custom_form_version CHECK (version >= 1),
-  CONSTRAINT fk_custom_form_creator FOREIGN KEY (created_by) REFERENCES users(user_id),
-  -- Speeds active/retired form lookup.
-  INDEX idx_custom_forms_status (status, form_key)
-);
-
--- Stores the fields belonging to a questionnaire template.
-CREATE TABLE custom_form_fields (
-  form_field_id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
-  form_id BIGINT UNSIGNED NOT NULL,
-  field_key VARCHAR(80) NOT NULL,
-  label VARCHAR(150) NOT NULL,
-  field_type ENUM('text','textarea','number','date','boolean','dropdown','checkbox') NOT NULL,
-  help_text VARCHAR(500),
-  options JSON,
-  validation_rules JSON,
-  section_name VARCHAR(150),
-  section_order INT UNSIGNED NOT NULL DEFAULT 0,
-  display_order INT UNSIGNED NOT NULL DEFAULT 0,
-  is_required BOOLEAN NOT NULL DEFAULT FALSE,
-  default_value JSON,
-  CONSTRAINT uq_custom_form_field UNIQUE (form_id, field_key),
-  CONSTRAINT fk_custom_form_field_form FOREIGN KEY (form_id) REFERENCES custom_forms(form_id) ON DELETE CASCADE,
-  CONSTRAINT chk_field_options_required CHECK (field_type NOT IN ('dropdown','checkbox') OR options IS NOT NULL),
-  CONSTRAINT chk_custom_field_options CHECK (options IS NULL OR JSON_TYPE(options) = 'ARRAY'),
-  CONSTRAINT chk_custom_field_validation CHECK (validation_rules IS NULL OR JSON_TYPE(validation_rules) = 'OBJECT'),
-  -- Loads form fields in display order.
-  INDEX idx_custom_form_fields_order (form_id, section_order, display_order)
-);
-
--- Stores one visit's answers as a JSON object.
-CREATE TABLE custom_form_responses (
-  response_id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
-  form_id BIGINT UNSIGNED NOT NULL,
-  visit_id BIGINT UNSIGNED NOT NULL,
-  answers JSON NOT NULL,
-  extra_fields JSON,
-  recorded_by BIGINT UNSIGNED NOT NULL,
-  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
-  version INT UNSIGNED NOT NULL DEFAULT 1,
-  deleted_at DATETIME NULL,
-  deleted_by BIGINT UNSIGNED NULL,
-  deletion_reason VARCHAR(500) NULL,
-  CONSTRAINT uq_custom_form_response UNIQUE (visit_id, form_id),
-  CONSTRAINT fk_response_form FOREIGN KEY (form_id) REFERENCES custom_forms(form_id),
-  CONSTRAINT fk_response_visit FOREIGN KEY (visit_id) REFERENCES visits(visit_id) ON DELETE RESTRICT,
-  CONSTRAINT fk_response_recorder FOREIGN KEY (recorded_by) REFERENCES users(user_id),
-  CONSTRAINT fk_response_deleted_by FOREIGN KEY (deleted_by) REFERENCES users(user_id),
-  CONSTRAINT chk_response_answers CHECK (JSON_TYPE(answers) = 'OBJECT'),
-  CONSTRAINT chk_response_extra_fields CHECK (extra_fields IS NULL OR JSON_TYPE(extra_fields) = 'ARRAY'),
-  CONSTRAINT chk_response_version CHECK (version >= 1),
-  -- Speeds response lookup for a form.
-  INDEX idx_response_form (form_id)
-);
-
--- Stores older versions of questionnaire answers.
-CREATE TABLE custom_form_response_history (
-  history_id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
-  response_id BIGINT UNSIGNED NOT NULL,
-  version INT UNSIGNED NOT NULL,
-  answers JSON NOT NULL,
-  extra_fields JSON,
-  changed_by BIGINT UNSIGNED NOT NULL,
-  changed_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  CONSTRAINT uq_response_history_version UNIQUE (response_id, version),
-  CONSTRAINT fk_response_history_response FOREIGN KEY (response_id) REFERENCES custom_form_responses(response_id) ON DELETE RESTRICT,
-  CONSTRAINT fk_response_history_user FOREIGN KEY (changed_by) REFERENCES users(user_id),
-  CONSTRAINT chk_history_answers CHECK (JSON_TYPE(answers) = 'OBJECT'),
-  CONSTRAINT chk_history_extra_fields CHECK (extra_fields IS NULL OR JSON_TYPE(extra_fields) = 'ARRAY'),
-  CONSTRAINT chk_history_version CHECK (version >= 1)
-);
-
--- Defines extra fields that appear on patient, visit, and other clinical forms.
+-- Defines extra fields for clinical records.
 CREATE TABLE clinical_custom_fields (
   custom_field_id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
   context_type ENUM('patient','visit','prescription','lab_order','allergy','immunization','follow_up') NOT NULL,
@@ -594,6 +507,13 @@ CREATE TABLE clinical_custom_field_values (
   immunization_id BIGINT UNSIGNED NULL,
   follow_up_id BIGINT UNSIGNED NULL,
   value_json JSON,
+  -- Match JavaScript's finite Number values without imposing a fixed decimal scale.
+  value_numeric DOUBLE GENERATED ALWAYS AS (
+    CASE WHEN JSON_TYPE(value_json) IN ('INTEGER', 'DOUBLE', 'DECIMAL', 'UNSIGNED INTEGER')
+      THEN CAST(JSON_UNQUOTE(value_json) AS DOUBLE)
+      ELSE NULL
+    END
+  ) STORED,
   version INT UNSIGNED NOT NULL DEFAULT 1,
   recorded_by BIGINT UNSIGNED NOT NULL,
   created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -601,6 +521,8 @@ CREATE TABLE clinical_custom_field_values (
   deleted_at DATETIME NULL,
   deleted_by BIGINT UNSIGNED NULL,
   deletion_reason VARCHAR(500) NULL,
+  -- Supports numeric ranges within one clinical field.
+  INDEX idx_field_numeric USING BTREE (custom_field_id, value_numeric),
   CONSTRAINT fk_custom_value_field FOREIGN KEY (custom_field_id) REFERENCES clinical_custom_fields(custom_field_id) ON DELETE RESTRICT,
   CONSTRAINT fk_custom_value_patient FOREIGN KEY (patient_id) REFERENCES patients(patient_id) ON DELETE RESTRICT,
   CONSTRAINT fk_custom_value_visit FOREIGN KEY (visit_id) REFERENCES visits(visit_id) ON DELETE RESTRICT,
@@ -744,53 +666,6 @@ WHERE f.deleted_at IS NULL AND v.deleted_at IS NULL AND p.deleted_at IS NULL
   AND f.status IN ('pending','overdue') AND f.due_date < CURRENT_DATE;
 
 DELIMITER $$
--- Protect published/retired templates; only disposable drafts may be hard-deleted.
-CREATE TRIGGER trg_custom_forms_before_delete
-BEFORE DELETE ON custom_forms FOR EACH ROW
-BEGIN
-  IF OLD.status <> 'draft' THEN
-    SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Only draft form templates may be deleted';
-  END IF;
-END$$
-
--- Reusable database routine returning one patient's visits newest first.
-CREATE PROCEDURE sp_patient_timeline(IN p_patient_id BIGINT UNSIGNED)
-BEGIN
-  SELECT * FROM v_patient_visit_summary
-  WHERE patient_id = p_patient_id
-  ORDER BY visit_started_at DESC;
-END$$
-
--- Whenever a new form field is created, an audit log entry is automatically added.
-CREATE TRIGGER trg_custom_form_fields_after_insert
-AFTER INSERT ON custom_form_fields FOR EACH ROW
-BEGIN
-  INSERT INTO audit_logs(actor_user_id, action, entity_type, entity_id, after_data)
-  SELECT created_by, 'CREATE', 'custom_form_field', NEW.form_field_id,
-         JSON_OBJECT('form_id', NEW.form_id, 'field_key', NEW.field_key,
-                     'label', NEW.label, 'field_type', NEW.field_type)
-  FROM custom_forms WHERE form_id = NEW.form_id;
-END$$
-
--- Stores the form’s old and new name, status, and version.
-CREATE TRIGGER trg_custom_forms_after_update
-AFTER UPDATE ON custom_forms FOR EACH ROW
-BEGIN
-  INSERT INTO audit_logs(actor_user_id, action, entity_type, entity_id, before_data, after_data)
-  VALUES (NEW.created_by, 'UPDATE', 'custom_form', NEW.form_id,
-          JSON_OBJECT('name', OLD.form_name, 'status', OLD.status, 'version', OLD.version),
-          JSON_OBJECT('name', NEW.form_name, 'status', NEW.status, 'version', NEW.version));
-END$$
-
--- Record the questionnaire response version and answers before/after an update.
-CREATE TRIGGER trg_custom_form_response_after_update
-AFTER UPDATE ON custom_form_responses FOR EACH ROW
-BEGIN
-  INSERT INTO audit_logs(actor_user_id, action, entity_type, entity_id, before_data, after_data)
-  VALUES (NEW.recorded_by, 'UPDATE', 'custom_form_response', NEW.response_id,
-          JSON_OBJECT('version', OLD.version, 'answers', OLD.answers),
-          JSON_OBJECT('version', NEW.version, 'answers', NEW.answers));
-END$$
 
 -- Reject a new value when its populated owner does not match the field context.
 CREATE TRIGGER trg_clinical_custom_value_before_insert
